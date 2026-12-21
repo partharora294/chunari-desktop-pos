@@ -7,6 +7,6 @@ contextBridge.exposeInMainWorld('desktopAPI', {
   exportFile: (filename, content) => ipcRenderer.invoke('chunari:export-file', { filename, content }),
   openDataFolder: () => ipcRenderer.invoke('chunari:open-data-folder'),
   getPrinters: () => ipcRenderer.invoke('chunari:get-printers'),
-  printBluetooth: (deviceName) => ipcRenderer.invoke('chunari:print-bluetooth', deviceName),
+  printBluetooth: (rawEscPosData, comPort) => ipcRenderer.invoke('chunari:print-bluetooth', rawEscPosData, comPort),
   openExternal: (url) => ipcRenderer.invoke('chunari:open-external', url)
 });
