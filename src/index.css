@@ -8,11 +8,11 @@ body {
 
 @media print {
   @page {
-    size: 58mm auto;
+    size: 48mm auto;
     margin: 0mm;
   }
   html, body {
-    width: 58mm;
+    width: 48mm !important;
     margin: 0 !important;
     padding: 0 !important;
     background: #ffffff !important;
@@ -29,16 +29,16 @@ body {
     position: absolute;
     left: 0;
     top: 0;
-    width: 58mm !important;
-    max-width: 58mm !important;
-    padding: 2mm 1.5mm !important;
+    width: 44mm !important;
+    max-width: 44mm !important;
+    padding: 1mm !important;
     margin: 0 !important;
     box-shadow: none !important;
     border: none !important;
     background: #ffffff !important;
-    font-family: 'Courier New', Courier, monospace !important;
-    font-size: 11px !important;
-    line-height: 1.35 !important;
+    font-family: 'Consolas', 'Courier New', monospace !important;
+    font-size: 9.5px !important;
+    line-height: 1.25 !important;
   }
   .no-print {
     display: none !important;
