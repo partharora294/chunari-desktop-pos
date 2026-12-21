@@ -113,7 +113,7 @@ ipcMain.handle('chunari:open-data-folder', () => {
   return { ok: true };
 });
 
-// IPC: List all installed Windows printers (includes paired Bluetooth printers like ATPOS H-58BT)
+// IPC: List all installed Windows printers
 ipcMain.handle('chunari:get-printers', async (event) => {
   try {
     const printers = await event.sender.getPrintersAsync();
@@ -123,28 +123,24 @@ ipcMain.handle('chunari:get-printers', async (event) => {
   }
 });
 
-// IPC: Direct Silent Bluetooth / Default Thermal Printing via Windows Print Spooler
-ipcMain.handle('chunari:print-bluetooth', async (event, deviceName) => {
+// IPC: Direct Raw ESC/POS Printing to Bluetooth Serial Port (COM4)
+// Sends native hardware Font A text + GS ( k QR codes directly to the ATPOS H-58BT chip
+ipcMain.handle('chunari:print-bluetooth', async (_, rawEscPosData, comPort = 'COM4') => {
   return new Promise((resolve) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
-    if (!win) return resolve({ ok: false, error: 'Window not found' });
-
-    const options = {
-      silent: true,
-      printBackground: true,
-      margins: { marginType: 'none' }
-    };
-    if (deviceName) {
-      options.deviceName = deviceName;
+    const portPath = `\\\\.\\${comPort}`;
+    try {
+      const buf = Buffer.from(String(rawEscPosData || ''), 'binary');
+      fs.writeFile(portPath, buf, (err) => {
+        if (err) {
+          console.error(`Raw COM port print error on ${portPath}:`, err);
+          resolve({ ok: false, error: `Could not open ${comPort}: ${err.message}` });
+        } else {
+          resolve({ ok: true, port: comPort });
+        }
+      });
+    } catch (err) {
+      resolve({ ok: false, error: err.message });
     }
-
-    win.webContents.print(options, (success, failureReason) => {
-      if (!success) {
-        resolve({ ok: false, error: failureReason || 'Bluetooth printer not ready' });
-      } else {
-        resolve({ ok: true });
-      }
-    });
   });
 });
 
