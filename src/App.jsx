@@ -2,36 +2,21 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import QRCode from 'qrcode';
 import {
   IndianRupee,
-  CreditCard,
-  Smartphone,
-  Banknote,
-  Landmark,
   Users,
   BarChart3,
   PlusCircle,
-  Search,
-  ArrowUpRight,
-  ArrowDownLeft,
   ShieldCheck,
   Download,
-  Upload,
   Lock,
   Trash2,
   Edit3,
-  RotateCcw,
   Printer,
   Receipt,
   Settings,
-  MessageCircle,
   CheckCircle2,
-  ChevronRight,
   ArrowLeft,
-  Tag,
-  Calendar,
   Plus,
   X,
-  Contact,
-  QrCode,
   FolderOpen
 } from 'lucide-react';
 
@@ -83,6 +68,111 @@ const getFinancialYearCode = (dateObj = new Date()) => {
   const endYearShort = String((startYear + 1) % 100).padStart(2, '0');
   const startYearShort = String(startYear % 100).padStart(2, '0');
   return `${startYearShort}-${endYearShort}`;
+};
+
+const wrapText32 = (text, maxCols = 32) => {
+  const paragraphs = String(text || '').split('\n');
+  const out = [];
+  paragraphs.forEach((p) => {
+    const words = p.trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) return;
+    let current = '';
+    words.forEach((w) => {
+      if (!current) current = w;
+      else if (current.length + 1 + w.length <= maxCols) current += ' ' + w;
+      else {
+        out.push(current);
+        current = w;
+      }
+    });
+    if (current) out.push(current);
+  });
+  return out;
+};
+
+const buildNativeEscPosWithHardwareQRs = (receipt, profile) => {
+  const ESC = '\x1B';
+  const GS = '\x1D';
+  const INIT = ESC + '@';
+  const ALIGN_LEFT = ESC + 'a\x00';
+  const ALIGN_CENTER = ESC + 'a\x01';
+  const BOLD_OFF = ESC + 'E\x00';
+
+  const makeEscPosQr = (url, moduleSize = 6) => {
+    const cleanUrl = String(url || '').trim();
+    if (!cleanUrl) return '';
+    const len = cleanUrl.length + 3;
+    const pL = String.fromCharCode(len & 0xff);
+    const pH = String.fromCharCode((len >> 8) & 0xff);
+
+    return (
+      GS + '(k\x04\x00\x31\x41\x32\x00' + // Model 2
+      GS + '(k\x03\x00\x31\x43' + String.fromCharCode(moduleSize) + // Module size 6
+      GS + '(k\x03\x00\x31\x45\x30' + // Error correction L (simpler, easier to scan)
+      GS + '(k' + pL + pH + '\x31\x50\x30' + cleanUrl +
+      GS + '(k\x03\x00\x31\x51\x30'
+    );
+  };
+
+  const line = '--------------------------------';
+  const doubleLine = '================================';
+  const tableHeader = 'ITEM             QTY      AMOUNT';
+
+  const itemsText = receipt.items
+    .map((it) => {
+      const nameStr = String(it.name || '').slice(0, 15).padEnd(16, ' ');
+      const qtyStr = String(it.qty).padStart(4, ' ') + ' ';
+      const amtStr = ('Rs.' + Number(it.amount).toFixed(0)).padStart(11, ' ');
+      return `${nameStr}${qtyStr}${amtStr}\n  @ Rs.${Number(it.mrp).toFixed(0)}`;
+    })
+    .join('\n');
+
+  const wrappedAddress = wrapText32(profile.address, 32).join('\n');
+  const wrappedReviewNote = profile.reviewQrUrl
+    ? wrapText32('Loved shopping with us? Please leave a Google review!', 32).join('\n')
+    : '';
+
+  let out = INIT;
+  out += ALIGN_CENTER + BOLD_OFF + profile.businessName.toUpperCase() + '\n';
+  out += ALIGN_LEFT + wrappedAddress + '\n';
+
+  if (profile.locationQrUrl && profile.locationQrUrl.trim()) {
+    out += '\n' + ALIGN_CENTER + makeEscPosQr(profile.locationQrUrl.trim(), 6) + '\n';
+    out += 'Scan for Store Location\n' + ALIGN_LEFT;
+  }
+
+  out += `Ph: ${profile.contact}\n`;
+  if (profile.contact2) out += `Ph: ${profile.contact2}\n`;
+  if (profile.gstin) out += `GSTIN: ${profile.gstin}\n`;
+
+  out += doubleLine + '\n';
+  out += `BILL NO: ${receipt.invoiceNo}\n`;
+  out += `DATE   : ${formatDateTime(receipt.createdAt)}\n`;
+  out += `BUYER  : ${receipt.customerName}\n`;
+  if (receipt.customerPhone) out += `PHONE  : ${receipt.customerPhone}\n`;
+  out += `MODE   : ${receipt.paymentMode}\n`;
+
+  out += line + '\n' + tableHeader + '\n' + line + '\n';
+  out += itemsText + '\n' + line + '\n';
+
+  out += `SUBTOTAL         : Rs.${receipt.subtotal.toFixed(2)}\n`;
+  if (receipt.discountPercent > 0) {
+    out += `DISCOUNT (${receipt.discountPercent}%)   : -Rs.${receipt.discountAmount.toFixed(2)}\n`;
+  } else {
+    out += 'DISCOUNT (0%)    : Rs.0.00\n';
+  }
+  out += doubleLine + '\n';
+  out += `NET PAYABLE      : Rs.${receipt.netTotal.toFixed(2)}\n`;
+  out += doubleLine + '\n';
+
+  out += 'Thank you for shopping with us!\nVisit Again!\n';
+  if (profile.reviewQrUrl && profile.reviewQrUrl.trim()) {
+    out += '\n' + wrappedReviewNote + '\n';
+    out += ALIGN_CENTER + makeEscPosQr(profile.reviewQrUrl.trim(), 6) + '\n' + ALIGN_LEFT;
+  }
+
+  out += '\n\n\n';
+  return out;
 };
 
 const isElectron = typeof window !== 'undefined' && Boolean(window.desktopAPI);
@@ -158,11 +248,10 @@ export default function App() {
     }
   });
 
-  const [savedPin, setSavedPin] = useState(() => localStorage.getItem(STORAGE_KEYS.PIN) || '');
+  const [savedPin] = useState(() => localStorage.getItem(STORAGE_KEYS.PIN) || '');
   const [isUnlocked, setIsUnlocked] = useState(() => !localStorage.getItem(STORAGE_KEYS.PIN));
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
-  const [newPinInput, setNewPinInput] = useState('');
 
   const [activeTab, setActiveTab] = useState('bill');
   const [showBackupModal, setShowBackupModal] = useState(false);
@@ -203,7 +292,7 @@ export default function App() {
   const [showPaymentModal, setShowPaymentModal] = useState(false);
 
   // Dashboard Tab State
-  const [chartRange, setChartRange] = useState(7);
+  const [chartRange] = useState(7);
   const [selectedDashboardDate, setSelectedDashboardDate] = useState(() => getLocalDateKey());
 
   // Load real-time DB from C:\ChunariEthnicStore\database.json on Desktop Launch
@@ -250,7 +339,7 @@ export default function App() {
     }
   }, [storeProfile, fyBillState, sales, creditors, ledgerEntries, billCustomers]);
 
-  // Generate QR images locally (Error Correction L for larger, easier-to-scan squares)
+  // Generate QR preview images locally
   useEffect(() => {
     if (!storeProfile) return;
     if (storeProfile.locationQrUrl && storeProfile.locationQrUrl.trim()) {
@@ -363,11 +452,14 @@ export default function App() {
     return { subtotal, discountAmount, netTotal };
   }, [billItems, discountPercent]);
 
-  const handleDirectBluetoothPrint = async () => {
+  const handleDirectBluetoothPrint = async (receiptOverride = null) => {
+    const targetReceipt = receiptOverride || generatedReceipt;
+    if (!targetReceipt) return;
     if (isElectron) {
-      const res = await window.desktopAPI.printBluetooth();
+      const rawData = buildNativeEscPosWithHardwareQRs(targetReceipt, storeProfile);
+      const res = await window.desktopAPI.printBluetooth(rawData, 'COM4');
       if (res.ok) {
-        triggerToast('Sent directly to Bluetooth Thermal Printer');
+        triggerToast('Printed directly via Bluetooth (COM4)');
       } else {
         triggerToast(`Print notice: ${res.error}`, 'error');
       }
@@ -438,12 +530,11 @@ export default function App() {
     setDiscountPercent(0);
     setBillCustomerName('');
     setBillCustomerPhone('');
-    triggerToast(`Bill ${invoiceNo} saved — Printing via Bluetooth...`);
+    triggerToast(`Bill ${invoiceNo} saved — Printing via COM4...`);
 
-    // Automatically print directly to the default USB thermal printer after receipt renders
     setTimeout(() => {
-      handleDirectBluetoothPrint();
-    }, 350);
+      handleDirectBluetoothPrint(receiptObj);
+    }, 150);
   };
 
   const handleRecordQuickEntry = (mode) => {
@@ -789,12 +880,12 @@ export default function App() {
           <p className="text-[11px] text-emerald-400 mt-1 flex items-center gap-1">
             <ShieldCheck className="w-3.5 h-3.5" /> Auto-Saved to C:\
           </p>
-          <p className="text-[10px] text-slate-400 mt-0.5">FY {activeFyInfo.fy} • Bluetooth Print Ready</p>
+          <p className="text-[10px] text-slate-400 mt-0.5">FY {activeFyInfo.fy} • Raw ESC/POS (COM4)</p>
         </div>
 
         <nav className="flex-1 p-3 space-y-1">
           {[
-            { id: 'bill', label: 'Bill Print (Bluetooth)', icon: Receipt },
+            { id: 'bill', label: 'Bill Print (COM4)', icon: Receipt },
             { id: 'sale', label: 'Quick Sale & Returns', icon: IndianRupee },
             { id: 'credit', label: 'Credit Entry (Udhaar)', icon: PlusCircle },
             { id: 'ledgers', label: 'Customer Ledgers', icon: Users },
@@ -855,7 +946,7 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 1: BILL PRINT (DIRECT USB THERMAL PRINT) */}
+        {/* TAB 1: BILL PRINT (RAW ESC/POS BLUETOOTH COM4) */}
         {activeTab === 'bill' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 max-w-5xl">
             <div className="space-y-4 no-print">
@@ -912,7 +1003,7 @@ export default function App() {
                     <div className="flex justify-between text-base font-extrabold pt-1 border-t border-slate-200"><span>Final Total</span><span>{formatINR(billTotals.netTotal)}</span></div>
                   </div>
                   <button type="button" onClick={handleGenerateBill} className="w-full py-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm">
-                    <Printer className="w-4 h-4" /> Generate & Print Directly via Bluetooth
+                    <Printer className="w-4 h-4" /> Generate & Print Raw ESC/POS (COM4)
                   </button>
                 </div>
               )}
@@ -920,66 +1011,71 @@ export default function App() {
 
             {/* 58mm LIVE THERMAL RECEIPT PREVIEW */}
             <div className="space-y-3">
-              <div id="thermal-receipt-print-area" className="bg-white border border-slate-300 rounded-xl p-5 mx-auto w-[280px] shadow-md text-slate-900 font-mono text-xs">
-                <div className="space-y-0.5 pb-2 border-b border-dashed border-slate-400">
-                  <p className="text-xs font-normal uppercase text-center pb-1">{storeProfile.businessName}</p>
-                  <p className="text-[11px] leading-snug">{storeProfile.address}</p>
+              <div id="thermal-receipt-print-area" className="bg-white border border-slate-300 rounded-xl p-3 mx-auto w-[260px] shadow-md text-black font-mono text-[10.5px] leading-snug">
+                <div className="space-y-0.5 pb-1.5 border-b-2 border-double border-black">
+                  <p className="uppercase text-center font-normal pb-0.5">{storeProfile.businessName}</p>
+                  <p className="break-words">{storeProfile.address}</p>
                   {locationQrDataUrl && (
-                    <div className="py-2 flex flex-col items-center">
-                      <img src={locationQrDataUrl} alt="Location QR" className="w-28 h-28" />
-                      <span className="text-[10px] mt-1">Scan for Store Location</span>
+                    <div className="py-1.5 flex flex-col items-center">
+                      <img src={locationQrDataUrl} alt="Location QR" className="w-[110px] h-[110px]" />
+                      <span className="text-[9px] mt-0.5">Scan for Store Location</span>
                     </div>
                   )}
-                  <p className="text-[11px]">Ph: {storeProfile.contact}</p>
-                  {storeProfile.contact2 && <p className="text-[11px]">Ph: {storeProfile.contact2}</p>}
-                  {storeProfile.gstin && <p className="text-[11px]">GSTIN: {storeProfile.gstin}</p>}
+                  <p>Ph: {storeProfile.contact}</p>
+                  {storeProfile.contact2 && <p>Ph: {storeProfile.contact2}</p>}
+                  {storeProfile.gstin && <p>GSTIN: {storeProfile.gstin}</p>}
                 </div>
 
                 {generatedReceipt ? (
                   <>
-                    <div className="py-2 border-b border-dashed border-slate-400 text-[11px] space-y-0.5">
-                      <div className="flex justify-between"><span>BILL NO.</span><span>{generatedReceipt.invoiceNo}</span></div>
-                      <div className="flex justify-between"><span>DATE</span><span>{formatDateShort(generatedReceipt.createdAt)}</span></div>
-                      <div className="flex justify-between"><span>BUYER</span><span>{generatedReceipt.customerName}</span></div>
-                      {generatedReceipt.customerPhone && <div className="flex justify-between"><span>PHONE</span><span>{generatedReceipt.customerPhone}</span></div>}
-                      <div className="flex justify-between"><span>MODE</span><span>{generatedReceipt.paymentMode}</span></div>
+                    <div className="py-1.5 border-b border-dashed border-black space-y-0.5">
+                      <p>BILL NO: {generatedReceipt.invoiceNo}</p>
+                      <p>DATE   : {formatDateTime(generatedReceipt.createdAt)}</p>
+                      <p className="break-words">BUYER  : {generatedReceipt.customerName}</p>
+                      {generatedReceipt.customerPhone && <p>PHONE  : {generatedReceipt.customerPhone}</p>}
+                      <p>MODE   : {generatedReceipt.paymentMode}</p>
                     </div>
-                    <div className="py-2 border-b border-dashed border-slate-400 text-[11px]">
-                      <div className="flex font-bold pb-1 border-b border-slate-300">
-                        <span className="w-1/2">ITEM</span><span className="w-1/6 text-right">QTY</span><span className="w-1/3 text-right">AMOUNT</span>
+                    <div className="py-1.5 border-b border-dashed border-black">
+                      <div className="flex font-bold pb-1 border-b border-black">
+                        <span className="w-[48%]">ITEM</span>
+                        <span className="w-[16%] text-right">QTY</span>
+                        <span className="w-[36%] text-right">AMOUNT</span>
                       </div>
                       {generatedReceipt.items.map((it) => (
                         <div key={it.id} className="py-1 flex items-start">
-                          <div className="w-1/2"><span>{it.name}</span><span className="block text-[10px]">@ Rs.{it.mrp.toFixed(0)}</span></div>
-                          <span className="w-1/6 text-right">{it.qty}</span>
-                          <span className="w-1/3 text-right">Rs.{it.amount.toFixed(0)}</span>
+                          <div className="w-[48%] pr-1 break-words">
+                            <span>{it.name}</span>
+                            <span className="block text-[9px]">@ Rs.{it.mrp.toFixed(0)}</span>
+                          </div>
+                          <span className="w-[16%] text-right">{it.qty}</span>
+                          <span className="w-[36%] text-right">Rs.{it.amount.toFixed(0)}</span>
                         </div>
                       ))}
                     </div>
-                    <div className="py-2 border-b border-dashed border-slate-400 text-[11px] space-y-0.5">
-                      <div className="flex justify-between"><span>Subtotal</span><span>Rs.{generatedReceipt.subtotal.toFixed(2)}</span></div>
-                      <div className="flex justify-between"><span>Discount ({generatedReceipt.discountPercent}%)</span><span>-Rs.{generatedReceipt.discountAmount.toFixed(2)}</span></div>
-                      <div className="flex justify-between font-bold text-sm pt-1 border-t border-slate-800"><span>TOTAL</span><span>Rs.{generatedReceipt.netTotal.toFixed(2)}</span></div>
+                    <div className="py-1.5 border-b-2 border-double border-black space-y-0.5">
+                      <div className="flex justify-between"><span>SUBTOTAL</span><span>: Rs.{generatedReceipt.subtotal.toFixed(2)}</span></div>
+                      <div className="flex justify-between"><span>DISC ({generatedReceipt.discountPercent}%)</span><span>: -Rs.{generatedReceipt.discountAmount.toFixed(2)}</span></div>
+                      <div className="flex justify-between font-bold pt-1 border-t border-black"><span>NET PAYABLE</span><span>: Rs.{generatedReceipt.netTotal.toFixed(2)}</span></div>
                     </div>
                   </>
                 ) : (
-                  <p className="py-8 text-center text-slate-400 text-[11px]">Add items & generate bill to preview and auto-print via Bluetooth.</p>
+                  <p className="py-8 text-center text-slate-400 text-[10px]">Add items & generate bill to preview and auto-print raw ESC/POS via COM4.</p>
                 )}
 
-                <div className="pt-2.5 space-y-1">
-                  <p className="text-[11px]">Thank you for shopping with us!</p>
-                  <p className="text-[11px]">Visit Again!</p>
+                <div className="pt-1.5 space-y-1">
+                  <p>Thank you for shopping with us!</p>
+                  <p>Visit Again!</p>
                   {reviewQrDataUrl && (
-                    <div className="pt-2 border-t border-dotted border-slate-300 space-y-1">
-                      <p className="text-[10px]">Loved shopping with us? Please leave a Google review!</p>
-                      <div className="flex justify-center"><img src={reviewQrDataUrl} alt="Review QR" className="w-28 h-28" /></div>
+                    <div className="pt-1.5 border-t border-dotted border-black space-y-1">
+                      <p className="text-[9.5px] break-words">Loved shopping with us? Please leave a Google review!</p>
+                      <div className="flex justify-center"><img src={reviewQrDataUrl} alt="Review QR" className="w-[110px] h-[110px]" /></div>
                     </div>
                   )}
                 </div>
               </div>
               {generatedReceipt && (
-                <button onClick={handleDirectBluetoothPrint} className="w-[280px] mx-auto block py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold no-print">
-                  Reprint Last Bill via Bluetooth
+                <button onClick={() => handleDirectBluetoothPrint(generatedReceipt)} className="w-[260px] mx-auto block py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold no-print">
+                  Reprint Last Bill (COM4)
                 </button>
               )}
             </div>
